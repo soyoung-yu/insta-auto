@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from hanip.claude_cli import ClaudeError
+from hanip.claude_cli import ClaudeAuthError, ClaudeError
 from hanip.content import Post, Row, Special, generate_post
 from hanip.curriculum import Topic
 
@@ -127,3 +127,15 @@ def test_review_notes_are_included_in_the_prompt():
 
     generate_post(TOPIC, None, [], notes="- 표지 제목은 줄이지 마", run=run)
     assert "표지 제목은 줄이지 마" in seen["p"]
+
+
+def test_generate_post_does_not_retry_when_logged_out():
+    calls = []
+
+    def run(p):
+        calls.append(p)
+        raise ClaudeAuthError("Not logged in")
+
+    with pytest.raises(ClaudeAuthError):
+        generate_post(TOPIC, None, [], run=run)
+    assert len(calls) == 1

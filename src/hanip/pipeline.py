@@ -18,7 +18,8 @@ from typing import Any, Callable
 from hanip import crawler, factcheck, render
 from hanip import instagram as ig
 from hanip import notify as notify_mod
-from hanip.claude_cli import ClaudeError
+from hanip import claude_cli
+from hanip.claude_cli import ClaudeAuthError, ClaudeError
 from hanip.config import Settings
 from hanip.content import Post, generate_post
 from hanip.curriculum import load_curriculum
@@ -75,6 +76,7 @@ class Deps:
     notify: Callable[[str, str], None] = notify_mod.notify
     open_file: Callable[[Path], None] = notify_mod.open_file
     sleep: Callable[[float], None] = time.sleep
+    check_login: Callable[[], None] = claude_cli.check_login
 
 
 DISCUSSION_INVITE = "다르게 알고 있거나 더 쉬운 설명이 있다면 댓글로 나눠 줘 💬 같이 이야기하면서 한입씩 더 배워 가자!"
@@ -263,7 +265,12 @@ def run_daily(settings: Settings, *, today: date, deps: Deps | None = None) -> O
     theme = theme_for(number)
     out_dir = settings.out_dir / f"{number:04d}"
     try:
+        deps.check_login()
         post, paths, report = _generate_and_render(settings, topic, next_topic, number, theme, out_dir, deps)
+    except ClaudeAuthError as e:
+        log.error("claude login required: %s", e)
+        deps.notify(APP, f"No.{number:02d} 못 만들었어요. 재로그인 필요: {claude_cli.LOGIN_HINT}")
+        return Outcome.FAILED
     except Exception as e:  # noqa: BLE001 - generation/render failure must not post anything
         log.exception("generation failed")
         deps.notify(APP, f"No.{number:02d} 생성 실패: {e}")

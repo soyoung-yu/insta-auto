@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from hanip.claude_cli import ClaudeError
+from hanip.claude_cli import ClaudeAuthError, ClaudeError
 from hanip.config import Settings
 from hanip.content import Post
 from hanip.curriculum import Topic, save_curriculum
@@ -24,8 +24,9 @@ class Fake:
     """Records calls; each attribute is a Deps-compatible callable."""
 
     def __init__(self, overflow_times=0, ig_error=None, gen_error=None, publish_error=None, status="PUBLISHED",
-                 fact_fail_times=0, fact_error=None, went_live=None, find_error=None):
+                 fact_fail_times=0, fact_error=None, went_live=None, find_error=None, logged_in=True):
         self.calls = {}
+        self.logged_in = logged_in
         self.fact_fail_times = fact_fail_times
         self.fact_error = fact_error
         self.publish_error = publish_error  # raised by publish(); the post may still have gone live
@@ -37,6 +38,10 @@ class Fake:
         self.gen_error = gen_error
         self.notes = []
         self.published = []
+
+    def check_login(self):
+        if not self.logged_in:
+            raise ClaudeAuthError("Claude 로그인이 풀려 있어요")
 
     def _rec(self, name, *a, **k):
         self.calls.setdefault(name, []).append((a, k))
@@ -140,6 +145,7 @@ class Fake:
             notify=lambda t, m: self.notes.append((t, m)),
             open_file=lambda p: self._rec("open_file", p),
             sleep=lambda s: self._rec("sleep", s),
+            check_login=self.check_login,
         )
 
 
@@ -466,3 +472,19 @@ def test_review_notes_file_is_passed_to_generation(settings):
     f = Fake()
     run_daily(settings, today=MON, deps=f.deps())
     assert "비유 단어 금지" in f.calls["generate_post"][0][1]["notes"]
+
+
+def test_logged_out_claude_stops_before_generating_and_says_relogin(settings):
+    put_state(settings, published_count=5, curriculum_index=5)
+    f = Fake(logged_in=False)
+    assert run_daily(settings, today=MON, deps=f.deps()) == Outcome.FAILED
+    assert "generate_post" not in f.calls and not f.published
+    assert "재로그인" in f.notes[-1][1]
+    assert state(settings).published_count == 5
+
+
+def test_auth_error_during_generation_says_relogin(settings):
+    put_state(settings, published_count=5, curriculum_index=5)
+    f = Fake(gen_error=ClaudeAuthError("Not logged in"))
+    assert run_daily(settings, today=MON, deps=f.deps()) == Outcome.FAILED
+    assert "재로그인" in f.notes[-1][1]

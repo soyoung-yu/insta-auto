@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from hanip.claude_cli import ClaudeError, run_claude_json
+from hanip.claude_cli import ClaudeAuthError, ClaudeError, check_login, run_claude_json
 
 
 def fake_runner(stdout, code=0, seen=None):
@@ -58,3 +58,30 @@ def test_stdin_is_closed_so_claude_does_not_wait_for_input():
 
     run_claude_json("x", runner=run)
     assert seen["stdin"] is subprocess.DEVNULL
+
+
+def _proc(stdout, code=0):
+    return lambda args, **k: subprocess.CompletedProcess(args, code, stdout=stdout, stderr="")
+
+
+def test_logged_out_with_exit_1_raises_auth_error_with_reason():
+    out = json.dumps({"is_error": True, "result": "Not logged in · Please run /login"})
+    with pytest.raises(ClaudeAuthError, match="Not logged in"):
+        run_claude_json("x", runner=_proc(out, code=1))
+
+
+def test_other_failure_reports_result_text_instead_of_empty_stderr():
+    out = json.dumps({"is_error": True, "result": "Overloaded"})
+    with pytest.raises(ClaudeError, match="Overloaded") as e:
+        run_claude_json("x", runner=_proc(out, code=1))
+    assert not isinstance(e.value, ClaudeAuthError)
+
+
+def test_check_login_raises_when_logged_out():
+    with pytest.raises(ClaudeAuthError):
+        check_login(runner=_proc(json.dumps({"loggedIn": False})))
+
+
+def test_check_login_passes_when_logged_in_or_unknown():
+    check_login(runner=_proc(json.dumps({"loggedIn": True})))
+    check_login(runner=_proc("not json", code=1))

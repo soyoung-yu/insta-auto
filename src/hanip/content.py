@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from hanip.claude_cli import ClaudeError, run_claude_json
+from hanip.claude_cli import ClaudeAuthError, ClaudeError, run_claude_json
 from hanip.curriculum import Topic
 
 
@@ -194,6 +194,8 @@ def generate_post(
         prompt_feedback = "\n".join(filter(None, [feedback, problem])) or None
         try:
             return Post.model_validate(run(build_prompt(topic, next_topic, news, prompt_feedback, notes)))
+        except ClaudeAuthError:
+            raise
         except ClaudeError as e:
             problem = f"이전 답을 JSON으로 읽을 수 없었어. 설명 없이 JSON 객체 하나만 출력해. ({e})"
         except ValidationError as e:
